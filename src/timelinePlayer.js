@@ -21,6 +21,7 @@ export const TRACK_PROPS = {
   rotation: [-720, 720, 0],
   opacity: [0, 1, 1],
   reveal: [0, 1, 1],
+  revealAngle: [-360, 360, 0],
   originX: [-1, 2, 0.5],
   originY: [-1, 2, 0.5],
 };
