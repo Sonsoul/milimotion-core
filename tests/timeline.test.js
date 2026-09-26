@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { timelinePlayer, EASINGS } from '../src/visuals/timelinePlayer.js';
+import { timelinePlayer, EASINGS } from '../src/timelinePlayer.js';
 
 const good = () => ({
   title: 'Spark in motion',
