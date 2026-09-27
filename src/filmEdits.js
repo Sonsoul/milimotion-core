@@ -76,6 +76,51 @@ export function editedAnimation(animation, document) {
     ...animation,
     ...(document.timeline ? { timeline: document.timeline } : {}),
     editor: { layers: document.layers, overlays: document.overlays },
+    ...(document.audio ? { audio: document.audio } : {}),
+  };
+}
+// The film's sound settings: which music plays (null = none; absent = the newest music made for
+// the film), where in the track it starts, and the music and effects levels.
+export const AUDIO_TYPES = ['audio/mpeg', 'audio/mp4', 'audio/wav'];
+const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function validateFilmAudio(audio) {
+  const fail = () => {
+    throw Error('invalid_film_edits');
+  };
+  if (!audio || typeof audio !== 'object' || Array.isArray(audio)) fail();
+  const level = (v, fallback) =>
+    v === undefined
+      ? fallback
+      : Number.isFinite(v) && v >= 0 && v <= 1
+        ? Math.round(v * 1000) / 1000
+        : fail();
+  let music;
+  if (audio.music === null) music = null;
+  else if (audio.music === undefined) music = undefined;
+  else {
+    const m = audio.music;
+    if (
+      !m ||
+      !FILE_ID.test(m.id) ||
+      !FILE_ID.test(m.folder) ||
+      !AUDIO_TYPES.includes(m.type) ||
+      typeof m.name !== 'string' ||
+      !m.name.trim()
+    )
+      fail();
+    music = { id: m.id, folder: m.folder, type: m.type, name: m.name.trim().slice(0, 120) };
+  }
+  const offset =
+    audio.offset === undefined
+      ? 0
+      : Number.isFinite(audio.offset) && audio.offset >= 0 && audio.offset <= 600
+        ? Math.round(audio.offset * 1000) / 1000
+        : fail();
+  return {
+    ...(music !== undefined ? { music } : {}),
+    offset,
+    musicGain: level(audio.musicGain, 0.8),
+    effectsGain: level(audio.effectsGain, 1),
   };
 }
 // Only numeric edits cross this boundary. Source code, scene structure and camera stay pinned.
@@ -192,7 +237,8 @@ export function validateFilmEdits(input, artwork, animation) {
     }
     return out;
   });
-  return { schemaVersion: 1, timeline: base, overlays, layers };
+  const audio = input.audio === undefined ? undefined : validateFilmAudio(input.audio);
+  return { schemaVersion: 1, timeline: base, overlays, layers, ...(audio ? { audio } : {}) };
 }
 export function layerDefaults(scene, layerId) {
   return {
