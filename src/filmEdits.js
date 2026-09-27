@@ -1,0 +1,247 @@
+import { EASINGS, TRACK_PROPS, timelinePlayer } from './timelinePlayer.js';
+export const EDIT_PROPS = ['x', 'y', 'scaleX', 'scaleY', 'rotation', 'opacity'];
+export const PROP_LABELS = {
+  x: 'Position X',
+  y: 'Position Y',
+  scaleX: 'Scale X',
+  scaleY: 'Scale Y',
+  rotation: 'Rotation',
+  opacity: 'Opacity',
+  reveal: 'Reveal',
+  revealAngle: 'Reveal angle',
+  originX: 'Origin X',
+  originY: 'Origin Y',
+};
+export function filmLayers(artwork, animation, scene) {
+  const live = animation.scenes[scene].live || [];
+  return [
+    ...artwork.scenes[scene].layers.map((layer) => ({
+      ...layer,
+      live: live.some((item) => item.replaces === layer.id),
+    })),
+    ...live
+      .filter((item) => !item.replaces)
+      .map((item) => ({ id: item.id, name: item.name || item.id, live: true })),
+  ];
+}
+export function initialFilmEdits(animation) {
+  return {
+    schemaVersion: 1,
+    timeline: animation.timeline ? structuredClone(animation.timeline) : null,
+    overlays: animation.editor?.overlays
+      ? structuredClone(animation.editor.overlays)
+      : { scenes: animation.scenes.map(() => ({ tracks: [], camera: [] })) },
+    layers: structuredClone(animation.editor?.layers || []),
+  };
+}
+export function trackGroup(document, scene, layer) {
+  return document.timeline && !layer.live
+    ? document.timeline.scenes[scene]
+    : document.overlays.scenes[scene];
+}
+export function setFilmKey(document, scene, layer, prop, key, oldTime = null) {
+  const next = structuredClone(document),
+    group = trackGroup(next, scene, layer);
+  let track = group.tracks.find((t) => t.layer === layer.id && t.prop === prop);
+  if (!track) {
+    track = { layer: layer.id, prop, keys: [] };
+    group.tracks.push(track);
+  }
+  if (oldTime !== null) track.keys = track.keys.filter((k) => k.t !== oldTime);
+  // One value per property at a given instant. Dropping onto another key replaces it.
+  track.keys = track.keys.filter((k) => Math.abs(k.t - key.t) > 0.00001);
+  track.keys.push(key);
+  track.keys.sort((a, b) => a.t - b.t);
+  return next;
+}
+export function deleteFilmKey(document, scene, layer, prop, time) {
+  const next = structuredClone(document),
+    group = trackGroup(next, scene, layer),
+    track = group.tracks.find((t) => t.layer === layer.id && t.prop === prop);
+  if (track) {
+    track.keys = track.keys.filter((k) => k.t !== time);
+    if (!track.keys.length) group.tracks = group.tracks.filter((t) => t !== track);
+  }
+  return next;
+}
+export function keyValue(document, scene, layer, prop, time) {
+  return (
+    timelinePlayer({ scenes: [trackGroup(document, scene, layer)] }).motionAt(0, layer.id, time)[
+      prop
+    ] ?? TRACK_PROPS[prop][2]
+  );
+}
+export function editedAnimation(animation, document) {
+  return {
+    ...animation,
+    ...(document.timeline ? { timeline: document.timeline } : {}),
+    editor: { layers: document.layers, overlays: document.overlays },
+  };
+}
+// Only numeric edits cross this boundary. Source code, scene structure and camera stay pinned.
+export function validateFilmEdits(input, artwork, animation) {
+  const fail = () => {
+    throw Error('invalid_film_edits');
+  };
+  if (!input || input.schemaVersion !== 1 || JSON.stringify(input).length > 500000) fail();
+  const allowed = animation.scenes.map((_, i) => filmLayers(artwork, animation, i));
+  function timeline(value, overlay) {
+    if (!value || !Array.isArray(value.scenes) || value.scenes.length !== animation.scenes.length)
+      fail();
+    return {
+      scenes: value.scenes.map((scene, i) => {
+        if (
+          !scene ||
+          !Array.isArray(scene.tracks) ||
+          scene.tracks.length > allowed[i].length * Object.keys(TRACK_PROPS).length
+        )
+          fail();
+        const camera = overlay ? [] : animation.timeline.scenes[i].camera;
+        if (JSON.stringify(scene.camera) !== JSON.stringify(camera)) fail();
+        const seen = new Set();
+        return {
+          camera: structuredClone(camera),
+          tracks: scene.tracks.map((track) => {
+            const layer = allowed[i].find((l) => l.id === track?.layer),
+              range = Object.hasOwn(TRACK_PROPS, track?.prop) ? TRACK_PROPS[track.prop] : null;
+            if (
+              !layer ||
+              !range ||
+              (overlay && !EDIT_PROPS.includes(track.prop)) ||
+              overlay !== (!animation.timeline || layer.live) ||
+              !Array.isArray(track.keys) ||
+              !track.keys.length ||
+              track.keys.length > 500
+            )
+              fail();
+            const id = track.layer + ':' + track.prop;
+            if (seen.has(id)) fail();
+            seen.add(id);
+            let previous = -1;
+            return {
+              layer: track.layer,
+              prop: track.prop,
+              keys: track.keys.map((key) => {
+                if (
+                  !key ||
+                  !Number.isFinite(key.t) ||
+                  key.t < 0 ||
+                  key.t > animation.scenes[i].duration ||
+                  key.t <= previous ||
+                  !Number.isFinite(key.v) ||
+                  key.v < range[0] ||
+                  key.v > range[1] ||
+                  !EASINGS.includes(key.ease)
+                )
+                  fail();
+                previous = key.t;
+                return { t: key.t, v: key.v, ease: key.ease };
+              }),
+            };
+          }),
+        };
+      }),
+    };
+  }
+  // Some generated timelines contain tracks for live replacements; they are dormant in the
+  // original renderer. Preserve those verbatim, while edits to live content use overlay tracks.
+  const raw = structuredClone(input);
+  if (animation.timeline && raw.timeline?.scenes)
+    raw.timeline.scenes.forEach((scene, i) => {
+      if (Array.isArray(scene?.tracks))
+        scene.tracks = scene.tracks.filter((t) => !allowed[i]?.find((l) => l.id === t.layer)?.live);
+    });
+  const base = animation.timeline ? timeline(raw.timeline, false) : null;
+  if (!animation.timeline && input.timeline !== null) fail();
+  if (base)
+    base.scenes.forEach((scene, i) => {
+      for (const track of animation.timeline.scenes[i].tracks)
+        if (allowed[i].find((l) => l.id === track.layer)?.live)
+          scene.tracks.push(structuredClone(track));
+    });
+  const overlays = timeline(input.overlays, true);
+  if (!Array.isArray(input.layers) || input.layers.length > allowed.flat().length) fail();
+  const seen = new Set();
+  const layers = input.layers.map((layer) => {
+    if (
+      !layer ||
+      !Number.isInteger(layer.scene) ||
+      !allowed[layer.scene]?.some((l) => l.id === layer.layerId)
+    )
+      fail();
+    const id = layer.scene + ':' + layer.layerId;
+    if (seen.has(id)) fail();
+    seen.add(id);
+    if (
+      !(layer.color === null || /^#[0-9a-f]{6}$/i.test(layer.color)) ||
+      typeof layer.hidden !== 'boolean' ||
+      typeof layer.locked !== 'boolean'
+    )
+      fail();
+    const out = {
+      scene: layer.scene,
+      layerId: layer.layerId,
+      color: layer.color,
+      hidden: layer.hidden,
+      locked: layer.locked,
+    };
+    for (const prop of EDIT_PROPS) {
+      const [min, max] = TRACK_PROPS[prop];
+      if (!Number.isFinite(layer[prop]) || layer[prop] < min || layer[prop] > max) fail();
+      out[prop] = layer[prop];
+    }
+    return out;
+  });
+  return { schemaVersion: 1, timeline: base, overlays, layers };
+}
+export function layerDefaults(scene, layerId) {
+  return {
+    scene,
+    layerId,
+    color: null,
+    hidden: false,
+    locked: false,
+    x: 0,
+    y: 0,
+    scaleX: 1,
+    scaleY: 1,
+    rotation: 0,
+    opacity: 1,
+  };
+}
+// A canvas drag writes both position channels at the playhead. Seed an untouched
+// channel at zero so its first key later in the scene does not shift earlier frames.
+export function moveFilmLayer(document, scene, layer, time, delta) {
+  let next = document;
+  for (const prop of ['x', 'y']) {
+    const track = trackGroup(document, scene, layer).tracks.find(
+        (t) => t.layer === layer.id && t.prop === prop,
+      ),
+      existing = track?.keys.find((k) => k.t === time),
+      value = keyValue(document, scene, layer, prop, time),
+      [min, max] = TRACK_PROPS[prop];
+    if (!track && time > 0)
+      next = setFilmKey(next, scene, layer, prop, { t: 0, v: value, ease: 'linear' });
+    next = setFilmKey(next, scene, layer, prop, {
+      t: time,
+      v: Math.max(min, Math.min(max, value + delta[prop])),
+      ease: existing?.ease || 'outCubic',
+    });
+  }
+  return next;
+}
+
+// With auto-key off, move the entire generated trajectory without touching keys.
+export function offsetFilmLayer(document, scene, layer, delta) {
+  const next = structuredClone(document),
+    index = next.layers.findIndex((l) => l.scene === scene && l.layerId === layer.id),
+    value = { ...layerDefaults(scene, layer.id), ...(index >= 0 ? next.layers[index] : {}) };
+  for (const prop of ['x', 'y'])
+    value[prop] = Math.max(
+      TRACK_PROPS[prop][0],
+      Math.min(TRACK_PROPS[prop][1], value[prop] + delta[prop]),
+    );
+  if (index < 0) next.layers.push(value);
+  else next.layers[index] = value;
+  return next;
+}
