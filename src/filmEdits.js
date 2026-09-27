@@ -168,7 +168,7 @@ export function validateFilmAudio(audio) {
       : {}),
   };
 }
-// Only numeric edits cross this boundary. Source code, scene structure and camera stay pinned.
+// Only validated numeric and plain-text edits cross this boundary. Source code, scene structure and camera stay pinned.
 export function validateFilmEdits(input, artwork, animation) {
   const fail = () => {
     throw Error('invalid_film_edits');
@@ -275,6 +275,25 @@ export function validateFilmEdits(input, artwork, animation) {
       hidden: layer.hidden,
       locked: layer.locked,
     };
+    if (layer.texts !== undefined) {
+      if (!Array.isArray(layer.texts) || layer.texts.length > 40) fail();
+      const sources = new Set();
+      out.texts = layer.texts.map((t) => {
+        if (
+          !t ||
+          typeof t.source !== 'string' ||
+          !t.source.trim() ||
+          t.source.length > 500 ||
+          typeof t.value !== 'string' ||
+          t.value.length > 500 ||
+          /[\r\n\x00-\x08]/.test(t.value) ||
+          sources.has(t.source)
+        )
+          fail();
+        sources.add(t.source);
+        return { source: t.source, value: t.value };
+      });
+    }
     for (const prop of EDIT_PROPS) {
       const [min, max] = TRACK_PROPS[prop];
       const value =
