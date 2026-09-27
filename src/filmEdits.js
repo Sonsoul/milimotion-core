@@ -27,6 +27,7 @@ export function filmLayers(artwork, animation, scene) {
 export function initialFilmEdits(animation) {
   return {
     schemaVersion: 1,
+    ...(animation.audio ? { audio: structuredClone(animation.audio) } : {}),
     timeline: animation.timeline ? structuredClone(animation.timeline) : null,
     overlays: animation.editor?.overlays
       ? structuredClone(animation.editor.overlays)
@@ -116,11 +117,42 @@ export function validateFilmAudio(audio) {
       : Number.isFinite(audio.offset) && audio.offset >= 0 && audio.offset <= 600
         ? Math.round(audio.offset * 1000) / 1000
         : fail();
+  let voice;
+  if (audio.voice === null) voice = null;
+  else if (audio.voice !== undefined) {
+    const v = audio.voice;
+    if (
+      !v ||
+      !FILE_ID.test(v.id) ||
+      !FILE_ID.test(v.folder) ||
+      !AUDIO_TYPES.includes(v.type) ||
+      typeof v.name !== 'string' ||
+      !v.name.trim()
+    )
+      fail();
+    voice = { id: v.id, folder: v.folder, type: v.type, name: v.name.trim().slice(0, 120) };
+  }
+  const time = (v, max) =>
+    v === undefined
+      ? 0
+      : Number.isFinite(v) && v >= 0 && v <= max
+        ? Math.round(v * 1000) / 1000
+        : fail();
+  if (audio.duckMusic !== undefined && typeof audio.duckMusic !== 'boolean') fail();
   return {
     ...(music !== undefined ? { music } : {}),
     offset,
     musicGain: level(audio.musicGain, 0.8),
     effectsGain: level(audio.effectsGain, 1),
+    ...(voice !== undefined
+      ? {
+          voice,
+          voiceStart: time(audio.voiceStart, 90),
+          voiceOffset: time(audio.voiceOffset, 600),
+          voiceGain: level(audio.voiceGain, 1),
+          duckMusic: audio.duckMusic !== false,
+        }
+      : {}),
   };
 }
 // Only numeric edits cross this boundary. Source code, scene structure and camera stay pinned.
