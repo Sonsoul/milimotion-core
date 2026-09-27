@@ -1,6 +1,19 @@
 import { EASINGS, TRACK_PROPS, timelinePlayer } from './timelinePlayer.js';
-export const EDIT_PROPS = ['x', 'y', 'scaleX', 'scaleY', 'rotation', 'opacity'];
+export const EDIT_PROPS = [
+  'x',
+  'y',
+  'scaleX',
+  'scaleY',
+  'rotation',
+  'opacity',
+  'tiltX',
+  'tiltY',
+  'depth',
+];
 export const PROP_LABELS = {
+  tiltX: 'Tilt X',
+  tiltY: 'Tilt Y',
+  depth: 'Depth',
   x: 'Position X',
   y: 'Position Y',
   scaleX: 'Scale X',
@@ -264,8 +277,10 @@ export function validateFilmEdits(input, artwork, animation) {
     };
     for (const prop of EDIT_PROPS) {
       const [min, max] = TRACK_PROPS[prop];
-      if (!Number.isFinite(layer[prop]) || layer[prop] < min || layer[prop] > max) fail();
-      out[prop] = layer[prop];
+      const value =
+        layer[prop] === undefined && ['tiltX', 'tiltY', 'depth'].includes(prop) ? 0 : layer[prop];
+      if (!Number.isFinite(value) || value < min || value > max) fail();
+      out[prop] = value;
     }
     return out;
   });
@@ -285,6 +300,9 @@ export function layerDefaults(scene, layerId) {
     scaleY: 1,
     rotation: 0,
     opacity: 1,
+    tiltX: 0,
+    tiltY: 0,
+    depth: 0,
   };
 }
 // A canvas drag writes both position channels at the playhead. Seed an untouched

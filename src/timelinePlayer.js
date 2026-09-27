@@ -14,6 +14,9 @@ export const EASINGS = [
   'spring',
 ];
 export const TRACK_PROPS = {
+  tiltX: [-80, 80, 0],
+  tiltY: [-80, 80, 0],
+  depth: [-1, 0.6, 0],
   x: [-2, 2, 0],
   y: [-2, 2, 0],
   scaleX: [0.05, 4, 1],
