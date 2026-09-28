@@ -4,6 +4,7 @@ const CODES = new Set([
   'seek_mismatch',
   'motion_static',
   'render_error',
+  'model_part_hidden',
 ]);
 // Browser measurements are untrusted data. Bound and allowlist at both API and worker ingress.
 export function cleanFrameDiagnostics(value) {
