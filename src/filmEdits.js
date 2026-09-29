@@ -1,4 +1,5 @@
 import { EASINGS, TRACK_PROPS, timelinePlayer } from './timelinePlayer.js';
+import { FILM_FONTS } from './fonts.js';
 export const EDIT_PROPS = [
   'x',
   'y',
@@ -25,7 +26,9 @@ export const PROP_LABELS = {
   originX: 'Origin X',
   originY: 'Origin Y',
 };
-export function filmLayers(artwork, animation, scene) {
+// A scene's layers: the artwork's, the live layers the motion adds and, given the editor
+// document, the text and image layers added in the editor (drawn on top, edited like live ones).
+export function filmLayers(artwork, animation, scene, document = null) {
   const live = animation.scenes[scene].live || [];
   return [
     ...artwork.scenes[scene].layers.map((layer) => ({
@@ -35,7 +38,80 @@ export function filmLayers(artwork, animation, scene) {
     ...live
       .filter((item) => !item.replaces)
       .map((item) => ({ id: item.id, name: item.name || item.id, live: true })),
+    ...(document?.added || [])
+      .filter((a) => a.scene === scene)
+      .map((a) => ({ id: a.id, name: a.name, live: true, added: a.kind })),
   ];
+}
+// Text and image layers added in the editor. Text uses the bundled typefaces; an image travels
+// inside the document as a small data URL (the editor shrinks uploads), so a film stays one file.
+export const ADDED_LIMIT = 12,
+  ADDED_IMAGE_LIMIT = 240000;
+export const ADDED_FONTS = FILM_FONTS.map((f) => f.family);
+const IMAGE_DATA = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
+export function validateAdded(value, animation) {
+  const fail = () => {
+    throw Error('invalid_film_edits');
+  };
+  if (!Array.isArray(value) || value.length > ADDED_LIMIT) fail();
+  const ids = new Set();
+  return value.map((a) => {
+    if (
+      !a ||
+      !/^added-[a-z0-9]{1,16}$/.test(a.id) ||
+      ids.has(a.id) ||
+      !Number.isInteger(a.scene) ||
+      !animation.scenes[a.scene] ||
+      typeof a.name !== 'string' ||
+      !a.name.trim() ||
+      a.name.length > 60
+    )
+      fail();
+    ids.add(a.id);
+    for (const k of ['x', 'y']) if (!Number.isFinite(a[k]) || a[k] < -0.5 || a[k] > 1.5) fail();
+    const base = { id: a.id, scene: a.scene, kind: a.kind, name: a.name.trim(), x: a.x, y: a.y };
+    if (a.kind === 'text') {
+      if (
+        typeof a.text !== 'string' ||
+        !a.text.length ||
+        a.text.length > 200 ||
+        /[\r\n\x00-\x08]/.test(a.text) ||
+        !ADDED_FONTS.includes(a.font) ||
+        ![100, 200, 300, 400, 500, 600, 700, 800, 900].includes(a.weight) ||
+        !Number.isFinite(a.size) ||
+        a.size < 0.01 ||
+        a.size > 0.5 ||
+        !/^#[0-9a-f]{6}$/i.test(a.color) ||
+        !['left', 'center', 'right'].includes(a.align)
+      )
+        fail();
+      return {
+        ...base,
+        text: a.text,
+        font: a.font,
+        weight: a.weight,
+        size: a.size,
+        color: a.color,
+        align: a.align,
+      };
+    }
+    if (a.kind === 'image') {
+      if (
+        typeof a.src !== 'string' ||
+        a.src.length > ADDED_IMAGE_LIMIT ||
+        !IMAGE_DATA.test(a.src) ||
+        !Number.isFinite(a.width) ||
+        a.width < 0.02 ||
+        a.width > 2 ||
+        !Number.isFinite(a.aspect) ||
+        a.aspect < 0.02 ||
+        a.aspect > 50
+      )
+        fail();
+      return { ...base, src: a.src, width: a.width, aspect: a.aspect };
+    }
+    fail();
+  });
 }
 export function initialFilmEdits(animation) {
   return {
@@ -47,6 +123,7 @@ export function initialFilmEdits(animation) {
       : { scenes: animation.scenes.map(() => ({ tracks: [], camera: [] })) },
     layers: structuredClone(animation.editor?.layers || []),
     ...(animation.editor?.params ? { params: structuredClone(animation.editor.params) } : {}),
+    ...(animation.editor?.added?.length ? { added: structuredClone(animation.editor.added) } : {}),
   };
 }
 export function trackGroup(document, scene, layer) {
@@ -97,6 +174,7 @@ export function editedAnimation(animation, document) {
       layers: document.layers,
       overlays: document.overlays,
       ...(document.params ? { params: document.params } : {}),
+      ...(document.added?.length ? { added: document.added } : {}),
     },
     ...(document.audio ? { audio: document.audio } : {}),
   };
@@ -332,8 +410,10 @@ export function validateFilmEdits(input, artwork, animation) {
   const fail = () => {
     throw Error('invalid_film_edits');
   };
-  if (!input || input.schemaVersion !== 1 || JSON.stringify(input).length > 500000) fail();
-  const allowed = animation.scenes.map((_, i) => filmLayers(artwork, animation, i));
+  // Stored versions are capped at 600 kB; the document keeps room for the request around it.
+  if (!input || input.schemaVersion !== 1 || JSON.stringify(input).length > 580000) fail();
+  const added = input.added === undefined ? [] : validateAdded(input.added, animation);
+  const allowed = animation.scenes.map((_, i) => filmLayers(artwork, animation, i, { added }));
   function timeline(value, overlay) {
     if (!value || !Array.isArray(value.scenes) || value.scenes.length !== animation.scenes.length)
       fail();
@@ -493,6 +573,12 @@ export function validateFilmEdits(input, artwork, animation) {
       if (!Number.isFinite(layer.speed) || layer.speed < 0.25 || layer.speed > 4) fail();
       out.speed = Math.round(layer.speed * 1000) / 1000;
     }
+    // The point the editor's scale and rotation turn around (fractions of the layer; centre by default).
+    for (const k of ['pivotX', 'pivotY'])
+      if (layer[k] !== undefined && layer[k] !== 0.5) {
+        if (!Number.isFinite(layer[k]) || layer[k] < -1 || layer[k] > 2) fail();
+        out[k] = Math.round(layer[k] * 10000) / 10000;
+      }
     return out;
   });
   const audio = input.audio === undefined ? undefined : validateFilmAudio(input.audio);
@@ -544,6 +630,7 @@ export function validateFilmEdits(input, artwork, animation) {
     timeline: base,
     overlays,
     layers,
+    ...(added.length ? { added } : {}),
     ...(scenes ? { scenes } : {}),
     ...(params && Object.keys(params).length ? { params } : {}),
     ...(audio ? { audio } : {}),
@@ -619,9 +706,17 @@ export function carryFilmEdits(saved, artwork, animation, base = initialFilmEdit
   // Merged over `base` (the editor's current document): a carried value replaces the same layer,
   // track or control there and leaves everything else as it is.
   const next = structuredClone(base),
-    allowed = animation.scenes.map((_, i) => filmLayers(artwork, animation, i)),
     dropped = new Set();
   let kept = 0;
+  const carried = (saved?.added || []).filter((a) => animation.scenes[a.scene]);
+  if (carried.length) {
+    next.added = [
+      ...(next.added || []).filter((a) => !carried.some((c) => c.id === a.id)),
+      ...structuredClone(carried),
+    ];
+    kept += carried.length;
+  }
+  const allowed = animation.scenes.map((_, i) => filmLayers(artwork, animation, i, next));
   const find = (scene, id) => allowed[scene]?.find((l) => l.id === id);
   for (const layer of saved?.layers || []) {
     if (!find(layer.scene, layer.layerId)) {
