@@ -46,6 +46,7 @@ export function initialFilmEdits(animation) {
       ? structuredClone(animation.editor.overlays)
       : { scenes: animation.scenes.map(() => ({ tracks: [], camera: [] })) },
     layers: structuredClone(animation.editor?.layers || []),
+    ...(animation.editor?.params ? { params: structuredClone(animation.editor.params) } : {}),
   };
 }
 export function trackGroup(document, scene, layer) {
@@ -89,9 +90,40 @@ export function editedAnimation(animation, document) {
   return {
     ...animation,
     ...(document.timeline ? { timeline: document.timeline } : {}),
-    editor: { layers: document.layers, overlays: document.overlays },
+    editor: {
+      layers: document.layers,
+      overlays: document.overlays,
+      ...(document.params ? { params: document.params } : {}),
+    },
     ...(document.audio ? { audio: document.audio } : {}),
   };
+}
+// Named values a film's live code exposes with param(name, default, min, max): a number, a
+// #rrggbb color or a line of text. The editor stores only the user's choices, by name.
+export const PARAM_LIMIT = 60;
+export function validateParams(value) {
+  const fail = () => {
+    throw Error('invalid_film_edits');
+  };
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    Object.keys(value).length > PARAM_LIMIT
+  )
+    fail();
+  const out = {};
+  for (const [name, v] of Object.entries(value)) {
+    if (!name.trim() || name !== name.trim() || name.length > 60) fail();
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v) || Math.abs(v) > 1e6) fail();
+      out[name] = Math.round(v * 1e4) / 1e4;
+    } else if (typeof v === 'string') {
+      if (v.length > 200 || /[\r\n\x00-\x08]/.test(v)) fail();
+      out[name] = v;
+    } else fail();
+  }
+  return out;
 }
 // The film's sound settings: which music plays (null = none; absent = the newest music made for
 // the film), where in the track it starts, and the music and effects levels.
@@ -301,10 +333,28 @@ export function validateFilmEdits(input, artwork, animation) {
       if (!Number.isFinite(value) || value < min || value > max) fail();
       out[prop] = value;
     }
+    // Timing of the generated motion: start it later (or earlier) and play it faster or slower.
+    const length = animation.scenes[layer.scene].duration;
+    if (layer.delay !== undefined && layer.delay !== 0) {
+      if (!Number.isFinite(layer.delay) || Math.abs(layer.delay) > length) fail();
+      out.delay = Math.round(layer.delay * 1000) / 1000;
+    }
+    if (layer.speed !== undefined && layer.speed !== 1) {
+      if (!Number.isFinite(layer.speed) || layer.speed < 0.25 || layer.speed > 4) fail();
+      out.speed = Math.round(layer.speed * 1000) / 1000;
+    }
     return out;
   });
   const audio = input.audio === undefined ? undefined : validateFilmAudio(input.audio);
-  return { schemaVersion: 1, timeline: base, overlays, layers, ...(audio ? { audio } : {}) };
+  const params = input.params === undefined ? undefined : validateParams(input.params);
+  return {
+    schemaVersion: 1,
+    timeline: base,
+    overlays,
+    layers,
+    ...(params && Object.keys(params).length ? { params } : {}),
+    ...(audio ? { audio } : {}),
+  };
 }
 export function layerDefaults(scene, layerId) {
   return {
@@ -359,4 +409,65 @@ export function offsetFilmLayer(document, scene, layer, delta) {
   if (index < 0) next.layers.push(value);
   else next.layers[index] = value;
   return next;
+}
+
+// A generated layer's own motion time: `delay` seconds later, `speed` times as fast, held at the
+// scene's first and last frame.
+export function layerTime(edit, time, duration) {
+  const t = (time - (edit?.delay || 0)) * (edit?.speed || 1);
+  return Math.max(0, Math.min(duration, t));
+}
+
+// Edits saved on an earlier animation of the same artwork, carried to a new one: layer
+// adjustments, overlay keys and control values for layers that still exist. Keys on the earlier
+// generated motion stay behind, since the new animation has its own. Returns what was kept and
+// the names of layers that are gone.
+export function carryFilmEdits(saved, artwork, animation, base = initialFilmEdits(animation)) {
+  // Merged over `base` (the editor's current document): a carried value replaces the same layer,
+  // track or control there and leaves everything else as it is.
+  const next = structuredClone(base),
+    allowed = animation.scenes.map((_, i) => filmLayers(artwork, animation, i)),
+    dropped = new Set();
+  let kept = 0;
+  const find = (scene, id) => allowed[scene]?.find((l) => l.id === id);
+  for (const layer of saved?.layers || []) {
+    if (!find(layer.scene, layer.layerId)) {
+      dropped.add(layer.layerId);
+      continue;
+    }
+    next.layers = next.layers.filter((l) => l.scene !== layer.scene || l.layerId !== layer.layerId);
+    next.layers.push(structuredClone(layer));
+    kept++;
+  }
+  (saved?.overlays?.scenes || []).forEach((scene, i) => {
+    if (!next.overlays.scenes[i]) return;
+    for (const track of scene.tracks || []) {
+      const layer = find(i, track.layer);
+      if (!layer || !(layer.live || !animation.timeline) || !EDIT_PROPS.includes(track.prop)) {
+        dropped.add(track.layer);
+        continue;
+      }
+      const keys = track.keys.filter((k) => k.t <= animation.scenes[i].duration);
+      if (!keys.length) continue;
+      const group = next.overlays.scenes[i];
+      group.tracks = group.tracks.filter((t) => t.layer !== track.layer || t.prop !== track.prop);
+      group.tracks.push({ ...structuredClone(track), keys });
+      kept++;
+    }
+  });
+  if (saved?.params && Object.keys(saved.params).length) {
+    next.params = { ...(next.params || {}), ...structuredClone(saved.params) };
+    kept += Object.keys(saved.params).length;
+  }
+  if (saved?.audio && !next.audio) next.audio = structuredClone(saved.audio);
+  for (const layer of next.layers) {
+    const length = animation.scenes[layer.scene].duration;
+    if (Math.abs(layer.delay || 0) > length) layer.delay = Math.sign(layer.delay) * length;
+  }
+  const names = [...dropped].map((id) => saved.layers?.find((l) => l.layerId === id)?.name || id);
+  try {
+    return { document: validateFilmEdits(next, artwork, animation), kept, dropped: names };
+  } catch {
+    return { document: base, kept: 0, dropped: names };
+  }
 }
