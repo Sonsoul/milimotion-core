@@ -86,8 +86,11 @@ export function keyValue(document, scene, layer, prop, time) {
     ] ?? TRACK_PROPS[prop][2]
   );
 }
+// The film as edited: the editor's layers, overlays and controls ride along for the renderer;
+// retimed scenes change the scene lengths and transitions, and the sound cues and cover frame
+// move with their scene. editor.source keeps the generated timing (the renderer's motion time).
 export function editedAnimation(animation, document) {
-  return {
+  const out = {
     ...animation,
     ...(document.timeline ? { timeline: document.timeline } : {}),
     editor: {
@@ -97,6 +100,130 @@ export function editedAnimation(animation, document) {
     },
     ...(document.audio ? { audio: document.audio } : {}),
   };
+  if (document.scenes) {
+    const move = (t) => retimeFilmTime(animation.scenes, document.scenes, t);
+    out.scenes = animation.scenes.map((scene, i) => ({
+      ...scene,
+      duration: document.scenes[i].duration,
+      transition: document.scenes[i].transition,
+    }));
+    out.editor.source = {
+      scenes: animation.scenes,
+      ...(animation.sound ? { sound: animation.sound } : {}),
+      ...(animation.poster !== undefined ? { poster: animation.poster } : {}),
+    };
+    if (animation.sound?.cues)
+      out.sound = {
+        ...animation.sound,
+        cues: animation.sound.cues.map((c) => ({ ...c, t: Math.round(move(c.t) * 1000) / 1000 })),
+      };
+    if (Number.isFinite(animation.poster))
+      out.poster = Math.round(move(animation.poster) * 1000) / 1000;
+  }
+  return out;
+}
+// Film seconds of the generated film at the same moment of the retimed one.
+export function retimeFilmTime(original, edited, t) {
+  let start = 0,
+    next = 0;
+  for (let i = 0; i < original.length; i++) {
+    const d = original[i].duration;
+    if (t < start + d || i === original.length - 1) {
+      const local = Math.max(0, Math.min(d, t - start));
+      return next + (local * edited[i].duration) / d;
+    }
+    start += d;
+    next += edited[i].duration;
+  }
+  return t;
+}
+// Scene lengths as played (edited or generated), where each starts, and the film's length.
+export function filmTiming(animation, document) {
+  const scenes = animation.scenes.map((s, i) => ({
+    name: s.name,
+    duration: document?.scenes?.[i]?.duration ?? s.duration,
+    transition: document?.scenes?.[i]?.transition ?? s.transition,
+    source: s.duration,
+  }));
+  let start = 0;
+  const starts = scenes.map((s) => {
+    const n = start;
+    start += s.duration;
+    return n;
+  });
+  return { scenes, starts, total: start };
+}
+// A scene's new length or outgoing transition; limits follow the generator's (a transition is
+// at most 0.8 s and a third of either neighbour, and the last scene ends on a cut).
+export const TRANSITIONS = ['cut', 'crossfade', 'wipe-left', 'wipe-up'];
+export const sceneLengthRange = (source) => [
+  Math.max(0.5, Math.round((source / 4) * 100) / 100),
+  Math.min(120, source * 4),
+];
+export function transitionLimit(scenes, i) {
+  const next = scenes[i + 1];
+  return next ? Math.min(0.8, scenes[i].duration / 3, next.duration / 3) : 0;
+}
+export function setSceneTiming(document, animation, index, patch) {
+  const next = structuredClone(document),
+    scenes = filmTiming(animation, document).scenes.map(({ duration, transition }) => ({
+      duration,
+      transition: { ...transition },
+    }));
+  const [min, max] = sceneLengthRange(animation.scenes[index].duration);
+  if (patch.duration !== undefined)
+    scenes[index].duration = Math.round(Math.max(min, Math.min(max, patch.duration)) * 1000) / 1000;
+  if (patch.transition)
+    scenes[index].transition = { ...scenes[index].transition, ...patch.transition };
+  // Keep every transition inside its limits after any change.
+  scenes.forEach((s, i) => {
+    if (i === scenes.length - 1) s.transition = { type: 'cut', duration: 0 };
+    else if (s.transition.type === 'cut') s.transition.duration = 0;
+    else
+      s.transition.duration =
+        Math.round(
+          Math.max(0.05, Math.min(transitionLimit(scenes, i), s.transition.duration || 0.4)) * 1000,
+        ) / 1000;
+  });
+  const same = scenes.every(
+    (s, i) =>
+      s.duration === animation.scenes[i].duration &&
+      s.transition.type === animation.scenes[i].transition.type &&
+      s.transition.duration === animation.scenes[i].transition.duration,
+  );
+  if (same) delete next.scenes;
+  else next.scenes = scenes;
+  return next;
+}
+// Camera keys of a keyframed scene: {t, x, y, zoom, ease}, x and y the view centre as fractions
+// of the world, zoom .5–4. Only films drawn on a wider world have a camera to move.
+export const CAMERA_RANGE = { x: [0, 1], y: [0, 1], zoom: [0.5, 4] };
+export function cameraAt(document, scene, t) {
+  return timelinePlayer({
+    scenes: [{ tracks: [], camera: document.timeline?.scenes[scene]?.camera || [] }],
+  }).cameraAt(0, t);
+}
+export function setCameraKey(document, scene, key, oldTime = null) {
+  const next = structuredClone(document),
+    camera = next.timeline.scenes[scene].camera;
+  let keys = oldTime === null ? camera : camera.filter((k) => k.t !== oldTime);
+  keys = keys.filter((k) => Math.abs(k.t - key.t) > 0.00001);
+  const clean = {
+    t: key.t,
+    x: Math.max(0, Math.min(1, key.x)),
+    y: Math.max(0, Math.min(1, key.y)),
+    zoom: Math.max(0.5, Math.min(4, key.zoom)),
+    ease: key.ease,
+  };
+  next.timeline.scenes[scene].camera = [...keys, clean].sort((a, b) => a.t - b.t);
+  return next;
+}
+export function deleteCameraKey(document, scene, time) {
+  const next = structuredClone(document);
+  next.timeline.scenes[scene].camera = next.timeline.scenes[scene].camera.filter(
+    (k) => k.t !== time,
+  );
+  return next;
 }
 // Named values a film's live code exposes with param(name, default, min, max): a number, a
 // #rrggbb color or a line of text. The editor stores only the user's choices, by name.
@@ -218,8 +345,31 @@ export function validateFilmEdits(input, artwork, animation) {
           scene.tracks.length > allowed[i].length * Object.keys(TRACK_PROPS).length
         )
           fail();
-        const camera = overlay ? [] : animation.timeline.scenes[i].camera;
-        if (JSON.stringify(scene.camera) !== JSON.stringify(camera)) fail();
+        // The camera stays as generated, except on a wide-world film, where its keys may be edited.
+        let camera = overlay ? [] : animation.timeline.scenes[i].camera;
+        if (
+          !overlay &&
+          artwork.format === 'world-v2' &&
+          JSON.stringify(scene.camera) !== JSON.stringify(camera)
+        ) {
+          if (!Array.isArray(scene.camera) || scene.camera.length > 100) fail();
+          let last = -1;
+          camera = scene.camera.map((k) => {
+            if (
+              !k ||
+              !Number.isFinite(k.t) ||
+              k.t < 0 ||
+              k.t > animation.scenes[i].duration ||
+              k.t <= last ||
+              !EASINGS.includes(k.ease)
+            )
+              fail();
+            last = k.t;
+            for (const [prop, [min, max]] of Object.entries(CAMERA_RANGE))
+              if (!Number.isFinite(k[prop]) || k[prop] < min || k[prop] > max) fail();
+            return { t: k.t, x: k.x, y: k.y, zoom: k.zoom, ease: k.ease };
+          });
+        } else if (JSON.stringify(scene.camera) !== JSON.stringify(camera)) fail();
         const seen = new Set();
         return {
           camera: structuredClone(camera),
@@ -347,11 +497,54 @@ export function validateFilmEdits(input, artwork, animation) {
   });
   const audio = input.audio === undefined ? undefined : validateFilmAudio(input.audio);
   const params = input.params === undefined ? undefined : validateParams(input.params);
+  let scenes;
+  if (input.scenes !== undefined) {
+    if (!Array.isArray(input.scenes) || input.scenes.length !== animation.scenes.length) fail();
+    scenes = input.scenes.map((s, i) => {
+      const [min, max] = sceneLengthRange(animation.scenes[i].duration),
+        t = s?.transition;
+      if (
+        !Number.isFinite(s?.duration) ||
+        s.duration < min ||
+        s.duration > max ||
+        !t ||
+        !TRANSITIONS.includes(t.type) ||
+        !Number.isFinite(t.duration) ||
+        t.duration < 0
+      )
+        fail();
+      return {
+        duration: Math.round(s.duration * 1000) / 1000,
+        transition: {
+          type: t.type,
+          duration: t.type === 'cut' ? 0 : Math.round(t.duration * 1000) / 1000,
+        },
+      };
+    });
+    scenes.forEach((s, i) => {
+      if (
+        i === scenes.length - 1
+          ? s.transition.type !== 'cut'
+          : s.transition.duration > transitionLimit(scenes, i) + 1e-6
+      )
+        fail();
+    });
+    if (
+      scenes.every(
+        (s, i) =>
+          s.duration === animation.scenes[i].duration &&
+          s.transition.type === animation.scenes[i].transition.type &&
+          s.transition.duration === animation.scenes[i].transition.duration,
+      )
+    )
+      scenes = undefined;
+  }
   return {
     schemaVersion: 1,
     timeline: base,
     overlays,
     layers,
+    ...(scenes ? { scenes } : {}),
     ...(params && Object.keys(params).length ? { params } : {}),
     ...(audio ? { audio } : {}),
   };
@@ -470,4 +663,112 @@ export function carryFilmEdits(saved, artwork, animation, base = initialFilmEdit
   } catch {
     return { document: base, kept: 0, dropped: names };
   }
+}
+
+// Several keys at once. A pick names one key: {layer, prop, t}; the camera's keys use
+// layer '' and prop 'camera'. `layers` are the scene's film layers (see filmLayers).
+const CAMERA = 'camera';
+function keysOf(document, scene, layers, pick) {
+  if (pick.prop === CAMERA) return document.timeline?.scenes[scene]?.camera || [];
+  const layer = layers.find((l) => l.id === pick.layer);
+  if (!layer) return [];
+  return (
+    trackGroup(document, scene, layer).tracks.find(
+      (t) => t.layer === pick.layer && t.prop === pick.prop,
+    )?.keys || []
+  );
+}
+export function pickedKeys(document, scene, layers, picks) {
+  return picks
+    .map((pick) => ({
+      pick,
+      key: keysOf(document, scene, layers, pick).find((k) => k.t === pick.t),
+    }))
+    .filter((p) => p.key);
+}
+// Moves every picked key by `delta` seconds, as a block that stays inside the scene.
+export function moveFilmKeys(document, scene, layers, picks, delta, length) {
+  const found = pickedKeys(document, scene, layers, picks);
+  if (!found.length) return { document, picks };
+  const first = Math.min(...found.map((f) => f.key.t)),
+    last = Math.max(...found.map((f) => f.key.t));
+  const shift = Math.max(-first, Math.min(length - last, delta)),
+    round = (n) => Math.round(n * 1000) / 1000;
+  let next = document;
+  // Remove all picked keys first, then place them, so keys moving past each other never collide.
+  for (const { pick } of found)
+    next =
+      pick.prop === CAMERA
+        ? deleteCameraKey(next, scene, pick.t)
+        : deleteFilmKey(
+            next,
+            scene,
+            layers.find((l) => l.id === pick.layer),
+            pick.prop,
+            pick.t,
+          );
+  const moved = found.map(({ pick, key }) => ({ pick, key: { ...key, t: round(key.t + shift) } }));
+  for (const { pick, key } of moved)
+    next =
+      pick.prop === CAMERA
+        ? setCameraKey(next, scene, key)
+        : setFilmKey(
+            next,
+            scene,
+            layers.find((l) => l.id === pick.layer),
+            pick.prop,
+            key,
+          );
+  return { document: next, picks: moved.map(({ pick, key }) => ({ ...pick, t: key.t })), shift };
+}
+export function deleteFilmKeys(document, scene, layers, picks) {
+  let next = document;
+  for (const { pick } of pickedKeys(document, scene, layers, picks))
+    next =
+      pick.prop === CAMERA
+        ? deleteCameraKey(next, scene, pick.t)
+        : deleteFilmKey(
+            next,
+            scene,
+            layers.find((l) => l.id === pick.layer),
+            pick.prop,
+            pick.t,
+          );
+  return next;
+}
+// Copied keys keep their spacing. Pasted at `at` seconds: onto `target` when they all came from
+// one layer, otherwise back onto their own layers. Properties a layer cannot take are skipped.
+export function copyFilmKeys(document, scene, layers, picks) {
+  const found = pickedKeys(document, scene, layers, picks);
+  if (!found.length) return null;
+  const base = Math.min(...found.map((f) => f.key.t));
+  return {
+    keys: found.map(({ pick, key }) => ({
+      layer: pick.layer,
+      prop: pick.prop,
+      dt: key.t - base,
+      key: { ...key },
+    })),
+  };
+}
+export function pasteFilmKeys(document, scene, layers, clip, at, target, length) {
+  const single = new Set(clip.keys.map((k) => k.layer)).size === 1;
+  let next = document;
+  const picks = [];
+  for (const item of clip.keys) {
+    const t = Math.round(Math.min(length, Math.max(0, at + item.dt)) * 1000) / 1000;
+    if (item.prop === CAMERA) {
+      if (!next.timeline) continue;
+      next = setCameraKey(next, scene, { ...item.key, t });
+      picks.push({ layer: '', prop: CAMERA, t });
+      continue;
+    }
+    const layer = single && target ? target : layers.find((l) => l.id === item.layer);
+    if (!layer) continue;
+    const overlay = trackGroup(next, scene, layer) === next.overlays.scenes[scene];
+    if (overlay && !EDIT_PROPS.includes(item.prop)) continue;
+    next = setFilmKey(next, scene, layer, item.prop, { ...item.key, t });
+    picks.push({ layer: layer.id, prop: item.prop, t });
+  }
+  return { document: next, picks };
 }
