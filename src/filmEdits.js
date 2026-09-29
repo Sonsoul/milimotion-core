@@ -867,3 +867,129 @@ export function pasteFilmKeys(document, scene, layers, clip, at, target, length)
   }
   return { document: next, picks };
 }
+
+// Ready-made moves applied at the playhead, relative to where the layer is at that moment:
+// entrances end on the layer's own resting value, exits start from it. Keys land inside the
+// scene (a move near the end starts earlier) and replace keys already at those times.
+export const MOTION_PRESETS = {
+  fadeIn: { name: 'Fade in', length: 0.5 },
+  popIn: { name: 'Pop in', length: 0.45 },
+  slideUp: { name: 'Slide up', length: 0.6 },
+  slideIn: { name: 'Slide in', length: 0.6 },
+  pulse: { name: 'Pulse', length: 0.4 },
+  fadeOut: { name: 'Fade out', length: 0.5 },
+};
+export function applyMotionPreset(document, scene, layer, preset, time, length) {
+  const spec = MOTION_PRESETS[preset];
+  if (!spec) return { document, keys: [] };
+  const t0 = Math.round(Math.max(0, Math.min(time, length - spec.length)) * 1000) / 1000,
+    t1 = Math.round(Math.min(length, t0 + spec.length) * 1000) / 1000,
+    mid = Math.round(((t0 + t1) / 2) * 1000) / 1000;
+  const rest = (prop, t) => keyValue(document, scene, layer, prop, t),
+    fit = (prop, v) => Math.max(TRACK_PROPS[prop][0], Math.min(TRACK_PROPS[prop][1], v));
+  const moves = {
+    fadeIn: [
+      [
+        'opacity',
+        [
+          [t0, 0, 'linear'],
+          [t1, rest('opacity', t1), 'outCubic'],
+        ],
+      ],
+    ],
+    fadeOut: [
+      [
+        'opacity',
+        [
+          [t0, rest('opacity', t0), 'linear'],
+          [t1, 0, 'inCubic'],
+        ],
+      ],
+    ],
+    popIn: [
+      [
+        'scaleX',
+        [
+          [t0, rest('scaleX', t1) * 0.6, 'linear'],
+          [t1, rest('scaleX', t1), 'outBack'],
+        ],
+      ],
+      [
+        'scaleY',
+        [
+          [t0, rest('scaleY', t1) * 0.6, 'linear'],
+          [t1, rest('scaleY', t1), 'outBack'],
+        ],
+      ],
+      [
+        'opacity',
+        [
+          [t0, 0, 'linear'],
+          [mid, rest('opacity', t1), 'outCubic'],
+        ],
+      ],
+    ],
+    slideUp: [
+      [
+        'y',
+        [
+          [t0, rest('y', t1) + 0.08, 'linear'],
+          [t1, rest('y', t1), 'outExpo'],
+        ],
+      ],
+      [
+        'opacity',
+        [
+          [t0, 0, 'linear'],
+          [mid, rest('opacity', t1), 'outCubic'],
+        ],
+      ],
+    ],
+    slideIn: [
+      [
+        'x',
+        [
+          [t0, rest('x', t1) - 0.15, 'linear'],
+          [t1, rest('x', t1), 'outExpo'],
+        ],
+      ],
+      [
+        'opacity',
+        [
+          [t0, 0, 'linear'],
+          [mid, rest('opacity', t1), 'outCubic'],
+        ],
+      ],
+    ],
+    pulse: [
+      [
+        'scaleX',
+        [
+          [t0, rest('scaleX', t0), 'linear'],
+          [mid, rest('scaleX', t0) * 1.12, 'outCubic'],
+          [t1, rest('scaleX', t0), 'inOutCubic'],
+        ],
+      ],
+      [
+        'scaleY',
+        [
+          [t0, rest('scaleY', t0), 'linear'],
+          [mid, rest('scaleY', t0) * 1.12, 'outCubic'],
+          [t1, rest('scaleY', t0), 'inOutCubic'],
+        ],
+      ],
+    ],
+  }[preset];
+  let next = document;
+  const keys = [];
+  for (const [prop, list] of moves)
+    for (const [t, v, ease] of list) {
+      next = setFilmKey(next, scene, layer, prop, {
+        t,
+        v: Math.round(fit(prop, v) * 10000) / 10000,
+        ease,
+      });
+      keys.push({ layer: layer.id, prop, t });
+    }
+  return { document: next, keys };
+}

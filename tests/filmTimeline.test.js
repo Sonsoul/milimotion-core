@@ -178,3 +178,54 @@ test('several keys move as a block inside the scene, delete together and paste a
     1,
   );
 });
+import { applyMotionPreset, MOTION_PRESETS } from '../src/filmEdits.js';
+test('quick motions land at the playhead, end on the layer’s own value and stay inside the scene', () => {
+  const layers = filmLayers(artwork, animation, 0),
+    card = layers.find((l) => l.id === 'card'),
+    title = layers.find((l) => l.id === 'title');
+  const pop = applyMotionPreset(initialFilmEdits(animation), 0, card, 'popIn', 2.8, 3);
+  const scale = pop.document.timeline.scenes[0].tracks.find(
+    (t) => t.layer === 'card' && t.prop === 'scaleX',
+  ).keys;
+  assert.deepEqual(
+    scale.slice(-2).map((k) => [k.t, k.v, k.ease]),
+    [
+      [2.55, 0.6, 'linear'],
+      [3, 1, 'outBack'],
+    ],
+  );
+  assert.equal(pop.keys.length, 6);
+  assert.deepEqual(validateFilmEdits(pop.document, artwork, animation), pop.document);
+  const slide = applyMotionPreset(
+    initialFilmEdits(animation),
+    0,
+    title,
+    'slideUp',
+    1,
+    3,
+  ).document.timeline.scenes[0].tracks.find((t) => t.layer === 'title' && t.prop === 'y').keys;
+  assert.deepEqual(
+    slide.filter((k) => k.t >= 1).map((k) => [k.t, k.v]),
+    [
+      [1, 0.08],
+      [1.6, 0],
+    ],
+  );
+  const live = filmLayers(artwork, animation, 2).find((l) => l.id === 'badge'),
+    out = applyMotionPreset(initialFilmEdits(animation), 2, live, 'fadeOut', 1, 3).document;
+  assert.deepEqual(
+    out.overlays.scenes[2].tracks[0].keys.map((k) => [k.t, k.v]),
+    [
+      [1, 1],
+      [1.5, 0],
+    ],
+  );
+  for (const id of Object.keys(MOTION_PRESETS))
+    assert.doesNotThrow(() =>
+      validateFilmEdits(
+        applyMotionPreset(initialFilmEdits(animation), 0, card, id, 0, 3).document,
+        artwork,
+        animation,
+      ),
+    );
+});
