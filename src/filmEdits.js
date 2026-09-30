@@ -116,6 +116,7 @@ export function validateAdded(value, animation) {
 export function initialFilmEdits(animation) {
   return {
     schemaVersion: 1,
+    ...(animation.liveKeys === true ? { liveKeys: true } : {}),
     ...(animation.audio ? { audio: structuredClone(animation.audio) } : {}),
     timeline: animation.timeline ? structuredClone(animation.timeline) : null,
     overlays: animation.editor?.overlays
@@ -126,8 +127,13 @@ export function initialFilmEdits(animation) {
     ...(animation.editor?.added?.length ? { added: structuredClone(animation.editor.added) } : {}),
   };
 }
+// Where a layer's keys live. Keyframed films key their artwork layers in the timeline; films made
+// with keyed live layers (liveKeys) key those there too, so the generated motion is editable. Older
+// live layers and layers added in the editor take overlay keys added on top of their motion.
+export const keyedNatively = (liveKeys, timeline, layer) =>
+  Boolean(timeline) && (!layer.live || (liveKeys === true && !layer.added));
 export function trackGroup(document, scene, layer) {
-  return document.timeline && !layer.live
+  return keyedNatively(document.liveKeys, document.timeline, layer)
     ? document.timeline.scenes[scene]
     : document.overlays.scenes[scene];
 }
@@ -414,6 +420,7 @@ export function validateFilmEdits(input, artwork, animation) {
   if (!input || input.schemaVersion !== 1 || JSON.stringify(input).length > 580000) fail();
   const added = input.added === undefined ? [] : validateAdded(input.added, animation);
   const allowed = animation.scenes.map((_, i) => filmLayers(artwork, animation, i, { added }));
+  const native = (layer) => keyedNatively(animation.liveKeys, animation.timeline, layer);
   function timeline(value, overlay) {
     if (!value || !Array.isArray(value.scenes) || value.scenes.length !== animation.scenes.length)
       fail();
@@ -460,7 +467,7 @@ export function validateFilmEdits(input, artwork, animation) {
               !layer ||
               !range ||
               (overlay && !EDIT_PROPS.includes(track.prop)) ||
-              overlay !== (!animation.timeline || layer.live) ||
+              overlay === native(layer) ||
               !Array.isArray(track.keys) ||
               !track.keys.length ||
               track.keys.length > 500
@@ -501,15 +508,19 @@ export function validateFilmEdits(input, artwork, animation) {
   if (animation.timeline && raw.timeline?.scenes)
     raw.timeline.scenes.forEach((scene, i) => {
       if (Array.isArray(scene?.tracks))
-        scene.tracks = scene.tracks.filter((t) => !allowed[i]?.find((l) => l.id === t.layer)?.live);
+        scene.tracks = scene.tracks.filter((t) => {
+          const layer = allowed[i]?.find((l) => l.id === t.layer);
+          return !layer || native(layer);
+        });
     });
   const base = animation.timeline ? timeline(raw.timeline, false) : null;
   if (!animation.timeline && input.timeline !== null) fail();
   if (base)
     base.scenes.forEach((scene, i) => {
-      for (const track of animation.timeline.scenes[i].tracks)
-        if (allowed[i].find((l) => l.id === track.layer)?.live)
-          scene.tracks.push(structuredClone(track));
+      for (const track of animation.timeline.scenes[i].tracks) {
+        const layer = allowed[i].find((l) => l.id === track.layer);
+        if (layer && !native(layer)) scene.tracks.push(structuredClone(track));
+      }
     });
   const overlays = timeline(input.overlays, true);
   if (!Array.isArray(input.layers) || input.layers.length > allowed.flat().length) fail();
@@ -627,6 +638,7 @@ export function validateFilmEdits(input, artwork, animation) {
   }
   return {
     schemaVersion: 1,
+    ...(animation.liveKeys === true ? { liveKeys: true } : {}),
     timeline: base,
     overlays,
     layers,
@@ -731,7 +743,11 @@ export function carryFilmEdits(saved, artwork, animation, base = initialFilmEdit
     if (!next.overlays.scenes[i]) return;
     for (const track of scene.tracks || []) {
       const layer = find(i, track.layer);
-      if (!layer || !(layer.live || !animation.timeline) || !EDIT_PROPS.includes(track.prop)) {
+      if (
+        !layer ||
+        keyedNatively(animation.liveKeys, animation.timeline, layer) ||
+        !EDIT_PROPS.includes(track.prop)
+      ) {
         dropped.add(track.layer);
         continue;
       }
