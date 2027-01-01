@@ -1,4 +1,5 @@
-import { createTextAnimation, timelinePlayer } from '../src/index.js';
+import { createMotionRecipe, createTextAnimation, timelinePlayer } from '../src/index.js';
+import { drawRecipe, checkRecipe } from './lab.js';
 import { drawScene, duration as shapesDuration, sceneTimeline } from './scenes.js';
 import { drawText } from './textRenderer.js';
 import * as oneDot from './oneDot.js';
@@ -7,6 +8,8 @@ import * as makeRoom from './makeRoom.js';
 const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');
 const byId = (id) => document.getElementById(id);
+const check = byId('check'),
+  report = byId('report');
 const [scene, copy, ease, play, loop, time, counter, download, issue] = [
   'scene',
   'copy',
@@ -44,6 +47,15 @@ const examples = [
     mode: 'shapes',
     poster: 2,
   })),
+  ...[
+    ['shape-morph', 'Morph', 1.64],
+    ['arc-travel', 'Arc travel', 1.52],
+    ['particle-accent', 'Burst', 1.24],
+    ['camera-discovery', 'Camera', 1.61],
+    ['staggered-type', 'Stagger', 1.32],
+    ['layer-reveal', 'Reveal', 1.2],
+    ['product-state', 'Progress', 1.87],
+  ].map(([id, label, poster]) => ({ id, label, poster, mode: 'lab' })),
 ];
 const curves = { text: 'outCubic', shapes: 'inOutCubic' };
 const display = (t) => t.toFixed(2).padStart(5, '0');
@@ -53,6 +65,7 @@ let playing = false,
 
 function draw() {
   if (current.film) current.film.drawFrame(ctx, position);
+  else if (current.mode === 'lab') drawRecipe(ctx, timeline, player, position);
   else if (current.mode === 'text') drawText(ctx, timeline, player, position);
   else drawScene(ctx, current.label, player, position);
   time.value = position;
@@ -77,12 +90,18 @@ function update() {
       // Show a valid sample without exporting it as the user’s own text.
       project = createTextAnimation(copy.placeholder, { preset: current.id, ease: ease.value });
     }
+  } else if (current.mode === 'lab') {
+    project = createMotionRecipe(current.id);
   } else if (!current.film) {
     project = sceneTimeline(current.label, ease.value);
   }
   timeline = project;
   player = timelinePlayer(timeline);
-  duration = current.film?.duration ?? timeline.typography?.duration ?? shapesDuration;
+  duration =
+    current.film?.duration ??
+    timeline?.recipe?.duration ??
+    timeline?.typography?.duration ??
+    shapesDuration;
   time.max = duration;
   canvas.setAttribute(
     'aria-label',
@@ -103,9 +122,12 @@ function showExample() {
     ...examples.filter((s) => s.mode === mode).map((s) => new Option(s.label, s.id)),
   );
   scene.value = id;
-  if (!film) ease.value = curves[mode];
+  if (curves[mode]) ease.value = curves[mode];
   copy.hidden = mode !== 'text';
-  ease.parentElement.hidden = ease.labels[0].hidden = Boolean(film) || id === 'typewriter';
+  check.hidden = mode !== 'lab';
+  report.hidden = true;
+  ease.parentElement.hidden = ease.labels[0].hidden =
+    Boolean(film) || mode === 'lab' || id === 'typewriter';
   download.querySelector('span').textContent = film ? 'Download JS' : 'Download JSON';
   poster = !playing;
   position = playing ? 0 : current.poster;
@@ -117,6 +139,7 @@ function resize() {
   const bounds = canvas.getBoundingClientRect();
   canvas.width = Math.round(bounds.width * pixelRatio);
   canvas.height = Math.round(bounds.height * pixelRatio);
+  report.hidden = true;
   draw();
 }
 
@@ -183,6 +206,39 @@ copy.addEventListener('keydown', (e) => {
   }
 });
 
+check.addEventListener('click', async () => {
+  const project = timeline;
+  check.disabled = true;
+  try {
+    const { times, probes, findings } = await checkRecipe(project, canvas.width / canvas.height);
+    if (project !== timeline) return;
+    const rewind = findings.find((f) => f.code === 'seek_mismatch');
+    const frozen = findings.find((f) => f.code === 'motion_static');
+    const seekMessage = rewind
+      ? 'Frame changed on rewind at ' + rewind.time + ' s.'
+      : times.length + ' frames matched on rewind.';
+    const motionMessage = frozen
+      ? 'No movement detected from ' +
+        frozen.from.toFixed(2) +
+        ' to ' +
+        frozen.to.toFixed(2) +
+        ' s.'
+      : probes.length
+        ? 'Motion detected from ' +
+          probes[0].from.toFixed(2) +
+          ' to ' +
+          probes[0].to.toFixed(2) +
+          ' s.'
+        : 'No moving interval to check.';
+    report.textContent = seekMessage + ' ' + motionMessage;
+  } catch {
+    report.textContent =
+      'Could not read the test frames. Try again in a browser with Canvas enabled.';
+  } finally {
+    check.disabled = false;
+    if (project === timeline) report.hidden = false;
+  }
+});
 download.addEventListener('click', () => {
   const link = document.createElement('a');
   if (current.film) {
@@ -193,7 +249,7 @@ download.addEventListener('click', () => {
       new Blob([JSON.stringify(timeline, null, 2) + '\n'], { type: 'application/json' }),
     );
     link.href = url;
-    link.download = current.id + (current.id === 'typewriter' ? '' : '-' + ease.value) + '.json';
+    link.download = current.id + (ease.parentElement.hidden ? '' : '-' + ease.value) + '.json';
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   link.click();

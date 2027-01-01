@@ -138,6 +138,7 @@ label {
 }
 select,
 #copy,
+#check,
 #download {
   height: 2.16em;
   min-height: 40px;
@@ -164,6 +165,26 @@ select {
 }
 #issue {
   color: #a02a00;
+}
+#check {
+  margin-left: auto;
+  border: 1.5px solid var(--line);
+  font-weight: 550;
+  gap: 0.48em;
+}
+#check svg {
+  width: 1.15em;
+  height: 1.15em;
+}
+#check:hover {
+  border-color: var(--ink);
+}
+#report {
+  font-size: clamp(14px, 1.25vw, 18px);
+  margin: 0 0 1em;
+  line-height: 1.5;
+  border-left: 3px solid var(--accent);
+  padding-left: 0.8em;
 }
 #download:disabled {
   opacity: 0.5;
@@ -372,6 +393,11 @@ input::-moz-range-thumb {
   }
   .select:first-child {
     grid-column: 1/3;
+  }
+  #check {
+    grid-column: 1/-1;
+    width: 100%;
+    min-height: 42px;
   }
   select,
   #scene {

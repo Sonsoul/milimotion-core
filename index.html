@@ -19,6 +19,7 @@
         <a href="#ink" data-mode="text" aria-current="page">Text</a>
         <a href="#one-dot" data-mode="films">Films</a>
         <a href="#orbit" data-mode="shapes">Shapes</a>
+        <a href="#shape-morph" data-mode="lab">Lab</a>
       </nav>
       <nav aria-label="Project">
         <a
@@ -59,6 +60,12 @@
             <option value="hold">Hold</option>
           </select>
         </div>
+        <button type="button" id="check" aria-controls="report" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m2 12 5 0 3-8 4 16 3-8 5 0" />
+          </svg>
+          Check motion
+        </button>
         <button type="button" id="download">
           <span>Download JSON</span
           ><svg viewBox="0 0 24 24" aria-hidden="true">
@@ -67,6 +74,7 @@
         </button>
       </div>
       <p id="issue" role="alert" hidden></p>
+      <p id="report" role="status" hidden></p>
       <canvas width="1824" height="800" aria-label="Ink animation" role="img"></canvas>
       <div class="transport">
         <button id="play" aria-label="Play" title="Play (Space)">
