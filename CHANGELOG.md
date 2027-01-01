@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Build editable Ink, Lift and Typewriter timelines with `createTextAnimation`.
+- Animate one grapheme at a time, including Turkish characters and joined emoji.
+- Edit a line, scrub through the result and download the timeline as JSON in the [playground](https://sonsoul.github.io/milimotion-core/#ink).
+- Play One Dot and Make Room, two 12-second Milimotion films, and download their standalone Canvas source.
+- Test text timing, seeking, input limits and serialization alongside the original engine tests.
+
 ## 0.1.0
 
 First standalone release of Milimotion Core.

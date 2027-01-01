@@ -2,9 +2,9 @@
 
 A small JavaScript library for building, editing and testing motion graphics. Give it a JSON timeline and a time in seconds. It returns the values to draw at that instant, even if you seek backwards or jump straight to the middle.
 
-**[Open the interactive demo](https://sonsoul.github.io/milimotion-core/)** · [Example code](examples/scenes.js) · [Engine history](HISTORY.md) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
+**[Animate your text](https://sonsoul.github.io/milimotion-core/#ink)** · [Watch the films](https://sonsoul.github.io/milimotion-core/#one-dot) · [Try shapes](https://sonsoul.github.io/milimotion-core/#orbit) · [Engine history](HISTORY.md) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
 
-[![Orbit demo with keyframe easing, a time scrubber and JSON export](examples/preview.png)](https://sonsoul.github.io/milimotion-core/)
+[![Ink fills the letters of MILIMOTION, Lift reveals “a small idea.” and Typewriter spells out “give it a push.”](examples/typography.gif)](https://sonsoul.github.io/milimotion-core/#ink)
 
 ## Quick start
 
@@ -18,13 +18,57 @@ npm run example
 npm start
 ```
 
-Open [localhost on port 4178](http://127.0.0.1:4178). Choose Orbit, Ripple or Wave, press play and change the easing. Drag the playhead to pause on a frame. **Download JSON** saves the tracks for the selected scene. The drawing functions live in [examples/scenes.js](examples/scenes.js).
+Open [localhost on port 4178](http://127.0.0.1:4178). Replace MILIMOTION with a line of your own and press Enter to play. Drag the playhead to inspect a frame. **Download JSON** saves the text and its tracks. Text stays in the browser and out of the URL.
+
+The [Shapes tab](https://sonsoul.github.io/milimotion-core/#orbit) still has Orbit, Ripple and Wave. Change the easing and export their tracks as JSON. See the [shape renderer](examples/scenes.js) and [Orbit preview](examples/preview.png).
 
 To use the library in your own project, install the tagged source from GitHub.
 
 ```sh
-npm install github:Sonsoul/milimotion-core#v0.1.0
+npm install github:Sonsoul/milimotion-core#v0.2.0
 ```
+
+## Animate a line of text
+
+```js
+import { createTextAnimation, timelinePlayer } from 'milimotion-core';
+
+const project = createTextAnimation('İyi ki', {
+  preset: 'ink',
+  duration: 5,
+  ease: 'outCubic'
+});
+const player = timelinePlayer(project);
+console.log(project.typography.glyphs); // ['İ', 'y', 'i', ' ', 'k', 'i']
+console.log(player.motionAt(0, 'glyph-0', 1.5).reveal); // 1
+```
+
+| Preset | What moves | Tracks to sample |
+| --- | --- | --- |
+| [Ink](https://sonsoul.github.io/milimotion-core/#ink) | The camera pulls back as the letters fill. A coral dot bounces into place. | `cameraAt`, glyph `opacity` for outline progress, `reveal` for fill, `dot` for impact |
+| [Lift](https://sonsoul.github.io/milimotion-core/#lift) | Letters rise through a mask one at a time. | Glyph `y` in em units, `rotation` in degrees and `opacity` |
+| [Typewriter](https://sonsoul.github.io/milimotion-core/#typewriter) | The cursor pauses after punctuation and blinks at the end. | Glyph and `cursor` opacity use discrete steps, independent of easing |
+
+`createTextAnimation(text, options)` accepts a single nonblank line of up to 64 graphemes and 2,048 UTF-16 code units. It uses `Intl.Segmenter` so combining marks and joined emoji move together. The example above shows the defaults. Set the duration between 0.5 and 120 seconds.
+
+Each layer is named `glyph-0`, `glyph-1` and so on, including spaces. Keep the `typography` metadata with the project when saving it. `validateTimeline` returns just the numeric timeline. The [Canvas renderer](examples/textRenderer.js) demonstrates how to draw a frame with `drawText(ctx, project, player, seconds)` from a repository checkout.
+
+## Two short films
+
+[One Dot](https://sonsoul.github.io/milimotion-core/#one-dot) and [Make Room](https://sonsoul.github.io/milimotion-core/#make-room) are 12-second, fixed-copy studies from Milimotion's September 2026 experiments. **Download JS** saves a standalone module. It draws the film with Canvas 2D and system fonts. Font metrics can vary by platform.
+
+```js
+// Run from a module script next to the downloaded file.
+import { drawFrame } from './oneDot.js';
+
+const canvas = document.createElement('canvas');
+canvas.width = 960;
+canvas.height = 540;
+document.body.append(canvas);
+drawFrame(canvas.getContext('2d'), 5.35);
+```
+
+See [oneDot.js](examples/oneDot.js) and [makeRoom.js](examples/makeRoom.js) for the full compositions. Ink adapts a third study, *The Ink Draws Itself*, for editable text. Lift and Typewriter are new presets. The package includes the engine. The films and renderers live in the repository's examples folder.
 
 ## Sample a layer
 
