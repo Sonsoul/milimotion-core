@@ -2,7 +2,7 @@
 
 A small JavaScript library for building, editing and testing motion graphics. Give it a JSON timeline and a time in seconds. It returns the values to draw at that instant, even if you seek backwards or jump straight to the middle.
 
-**[Open the interactive demo](https://sonsoul.github.io/milimotion-core/)** · [Example code](examples/scenes.js) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
+**[Open the interactive demo](https://sonsoul.github.io/milimotion-core/)** · [Example code](examples/scenes.js) · [Engine history](HISTORY.md) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
 
 [![Orbit demo with keyframe easing, a time scrubber and JSON export](examples/preview.png)](https://sonsoul.github.io/milimotion-core/)
 
