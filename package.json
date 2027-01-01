@@ -1,6 +1,6 @@
 {
   "name": "milimotion-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Text animation, editable keyframe timelines, scene timing and frame diagnostics in plain JavaScript.",
   "license": "MIT",
   "type": "module",

@@ -2,7 +2,7 @@
 
 A small JavaScript library for building, editing and testing motion graphics. Give it a JSON timeline and a time in seconds. It returns the values to draw at that instant, even if you seek backwards or jump straight to the middle.
 
-**[Animate your text](https://sonsoul.github.io/milimotion-core/#ink)** · [Watch the films](https://sonsoul.github.io/milimotion-core/#one-dot) · [Try shapes](https://sonsoul.github.io/milimotion-core/#orbit) · [Engine history](HISTORY.md) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
+**[Open Motion Lab](https://sonsoul.github.io/milimotion-core/#shape-morph)** · [Animate text](https://sonsoul.github.io/milimotion-core/#ink) · [Films](https://sonsoul.github.io/milimotion-core/#one-dot) · [Shapes](https://sonsoul.github.io/milimotion-core/#orbit) · [Engine history](HISTORY.md) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
 
 [![Ink fills the letters of MILIMOTION, Lift reveals “a small idea.” and Typewriter spells out “give it a push.”](examples/typography.gif)](https://sonsoul.github.io/milimotion-core/#ink)
 
@@ -25,8 +25,56 @@ The [Shapes tab](https://sonsoul.github.io/milimotion-core/#orbit) still has Orb
 To use the library in your own project, install the tagged source from GitHub.
 
 ```sh
-npm install github:Sonsoul/milimotion-core#v0.2.0
+npm install github:Sonsoul/milimotion-core#v0.3.0
 ```
+
+## Motion Lab
+
+These seven examples adapt the motion studies used inside Milimotion in September 2026. The original timings now live in [editable tracks](src/motionRecipes.js). The [Canvas artwork](examples/lab.js) was drawn for this release. Choose any example, scrub through it, then use **Download JSON** to save the tracks and the `recipe` settings.
+
+| Try it | Recipe ID | What to change |
+| --- | --- | --- |
+| [Morph](https://sonsoul.github.io/milimotion-core/#shape-morph) | `shape-morph` | Change the polygon's `reveal` keys to time the change from a square to a diamond. |
+| [Arc travel](https://sonsoul.github.io/milimotion-core/#arc-travel) | `arc-travel` | Change the middle `y` key to raise or lower the ball. |
+| [Burst](https://sonsoul.github.io/milimotion-core/#particle-accent) | `particle-accent` | Set `recipe.seed` to change the pattern or `recipe.count` to change the number of particles. |
+| [Camera](https://sonsoul.github.io/milimotion-core/#camera-discovery) | `camera-discovery` | Adjust `x` and `zoom` to frame a landscape twice the width of the screen. |
+| [Stagger](https://sonsoul.github.io/milimotion-core/#staggered-type) | `staggered-type` | Change each letter's opacity keys to delay its arrival. |
+| [Reveal](https://sonsoul.github.io/milimotion-core/#layer-reveal) | `layer-reveal` | Time a wipe independently of vertical motion. |
+| [Progress](https://sonsoul.github.io/milimotion-core/#product-state) | `product-state` | Change the meter's keys to adjust the processing interval. |
+
+```js
+import { createMotionRecipe, timelinePlayer } from 'milimotion-core';
+
+const project = createMotionRecipe('arc-travel', { duration: 5 });
+const player = timelinePlayer(project);
+const ball = player.motionAt(0, 'hero', 1.55);
+console.log(ball.y.toFixed(2)); // -0.22
+```
+
+Set `duration` between 0.5 and 120 seconds to retime all keys together. Keep the complete project when saving. In a browser checkout, import `drawRecipe` from `./examples/lab.js` and call `drawRecipe(ctx, project, player, seconds)` on a Canvas 2D context. The package ships the engine. The drawings live in the repository.
+
+[createMotionTools()](src/motionTools.js) provides time progress, smoothstep interpolation, a damped spring, quadratic arcs, cubic Bézier curves, seeded particle bursts and interpolation between equal-length point arrays. [worldView](src/worldView.js) calculates camera translation and zoom in pixels while keeping the shot within its world.
+
+### Check motion locally
+
+In Lab, **Check motion** compares five sampled frames with the same frames drawn in reverse order. It also compares three poses in a moving interval. The check uses a separate canvas and keeps all pixels in the browser.
+
+To check your own renderer, pass scene durations and a timeline to [reviewFrames](src/reviewFrames.js). The callback can be async and must return equally sized RGBA byte arrays. This example uses the project above and a small offscreen canvas in a browser checkout.
+
+```js
+import { reviewFrames } from './src/index.js';
+import { drawRecipe } from './examples/lab.js';
+
+const ctx = new OffscreenCanvas(256, 144).getContext('2d', { willReadFrequently: true });
+const film = { scenes: [{ duration: project.recipe.duration }], timeline: project };
+const report = await reviewFrames(film, (seconds) => {
+  drawRecipe(ctx, project, player, seconds);
+  return ctx.getImageData(0, 0, 256, 144).data;
+});
+console.log(report.findings); // []
+```
+
+For longer films, `checkTimes` picks up to eight timestamps and `motionProbes` selects up to six intervals. A `seek_mismatch` means more than 0.2% of pixels changed on rewind. A `motion_static` finding means fewer than 0.01% changed across the sampled poses. Inspect the reported times before changing your animation. Sampling can miss brief movement, and antialiasing can vary between graphics backends.
 
 ## Animate a line of text
 

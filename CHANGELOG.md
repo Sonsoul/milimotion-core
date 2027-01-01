@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Open seven [Motion Lab examples](https://sonsoul.github.io/milimotion-core/#shape-morph) with reusable keyframes and JSON downloads.
+- Add `createMotionRecipe`, `createMotionTools` and `worldView` for motion timing, curves, seeded bursts, polygon morphs and camera framing.
+- Bring Milimotion's frame checks into the library with `checkTimes` and `reviewFrames`. The Lab demo runs rewind and frozen-motion checks locally.
+- Add tests for serialization, retiming, camera bounds, frame comparisons and the seven example renderers.
+
 ## 0.2.0
 
 - Build editable Ink, Lift and Typewriter timelines with `createTextAnimation`.
